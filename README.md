@@ -82,6 +82,22 @@ py test_endpoints.py
 
 ---
 
+## 🐳 Docker Deployment & Evaluation
+
+The entire application is containerized with multi-stage production builds and Docker Compose:
+
+### Run with Docker Compose
+```bash
+docker compose up --build
+```
+
+- **Frontend (Production Nginx)**: [http://localhost:3000](http://localhost:3000)
+- **Backend API & Swagger Docs**: [http://localhost:8000/docs](http://localhost:8000/docs)
+- **SQLite Database Persistence**: Mapped to named volume `thunai_db_data` at `/app/data`.
+- **API Proxy**: In Docker, Nginx automatically proxies `/api/` calls directly to the FastAPI container.
+
+---
+
 ## 🔒 Simulated Features & Disclaimers
 1. **Bill Payments**: Operates in training simulation mode. No bank accounts or real funds are debited.
 2. **Emergency SOS & Family Fraud Alerts**: Simulates SMS and call notifications without requiring paid external SMS gateway credentials.
