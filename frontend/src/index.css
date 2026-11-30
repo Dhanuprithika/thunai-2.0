@@ -1,0 +1,27 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    background-color: #FAFAFA;
+    color: #18181B;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  }
+}
+
+/* Warm yellow and black accessibility theme */
+.bg-warm-yellow {
+  background-color: #FEF08A;
+}
+
+.bg-warm-yellow-dark {
+  background-color: #FACC15;
+}
+
+.border-warm-yellow {
+  border-color: #EAB308;
+}
+
+.focus-ring {
+  outline: 3px solid #EAB308;
+  outline-offset: 2px;
+}
