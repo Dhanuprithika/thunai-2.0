@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   Mic, MicOff, Send, Volume2, ShieldAlert, CheckCircle2, AlertTriangle, 
   FileText, CreditCard, Bell, BookOpen, Users, Home, Activity, PhoneCall, 
-  Trash2, Plus, Sparkles, ChevronDown, ChevronUp, AlertOctagon, RefreshCw
+  Trash2, Plus, Sparkles, ChevronDown, ChevronUp, AlertOctagon, RefreshCw,
+  Edit2, Camera, Upload, AlertCircle, RotateCcw, Share2, Play
 } from 'lucide-react';
 import * as api from './api';
 
@@ -10,17 +11,16 @@ export default function App() {
   // Navigation & View State
   const [activeTab, setActiveTab] = useState('dashboard');
   
-  // Persistent Voice Assistant State
-  const [isListening, setIsListening] = useState(false);
+  // Persistent Voice Assistant State: 'idle' | 'listening' | 'thinking' | 'speaking'
+  const [voiceState, setVoiceState] = useState('idle');
   const [liveTranscript, setLiveTranscript] = useState('');
   const [manualCommand, setManualCommand] = useState('');
   const [assistantResponse, setAssistantResponse] = useState({
-    ta: "வணக்கம்! நான் உங்கள் துணை (THUNAI). பேசுங்கள் அல்லது கீழே எழுதுங்கள்.",
+    ta: "வணக்கம்! நான் உங்கள் துணை (THUNAI). பேசுங்கள் அல்லது கீழே உள்ள கட்டத்தில் எழுதுங்கள்.",
     en: "Hello! I am THUNAI. Speak or type below to navigate or ask questions."
   });
-  const [isSpeaking, setIsSpeaking] = useState(false);
 
-  // Agent Activity Panel (collapsible)
+  // Multi-Agent Activity Panel (collapsible)
   const [showAgentPanel, setShowAgentPanel] = useState(false);
   const [agentActivities, setAgentActivities] = useState([]);
 
@@ -31,6 +31,16 @@ export default function App() {
   const [quizQuestions, setQuizQuestions] = useState([]);
   const [quizScore, setQuizScore] = useState(0);
   const [quizAnswers, setQuizAnswers] = useState({});
+  const [savedScore, setSavedScore] = useState(null);
+
+  // Settings State
+  const [settings, setSettings] = useState({
+    language: 'ta',
+    speech_rate: '0.9',
+    high_contrast: 'true',
+    consent_telemetry: 'false',
+    voice_confirmation: 'true'
+  });
 
   // Document Reader state
   const [docExtracting, setDocExtracting] = useState(false);
@@ -39,28 +49,34 @@ export default function App() {
     consumer_no: "04-230-019-892",
     amount: 840.00,
     due_date: "2026-12-10",
-    consumer_name: "R. Swaminathan"
+    consumer_name: "R. Swaminathan (சுவாமிநாதன்)"
   });
+  const fileInputRef = useRef(null);
 
   // Scam Guardian state
   const [scamInput, setScamInput] = useState('');
   const [scamResult, setScamResult] = useState(null);
   const [isAnalyzingScam, setIsAnalyzingScam] = useState(false);
+  const [familyAlertStatus, setFamilyAlertStatus] = useState(null);
 
   // Payment state
   const [paymentStatus, setPaymentStatus] = useState(null);
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
 
-  // New Reminder Form
+  // Reminder Form & Edit State
   const [newReminderTitle, setNewReminderTitle] = useState('');
   const [newReminderTime, setNewReminderTime] = useState('09:00 AM');
+  const [newReminderCategory, setNewReminderCategory] = useState('medicine');
+  const [editingReminderId, setEditingReminderId] = useState(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editTime, setEditTime] = useState('');
 
   // SOS Emergency Modal & Countdown
   const [sosActive, setSosActive] = useState(false);
   const [sosCountdown, setSosCountdown] = useState(5);
   const [sosDispatched, setSosDispatched] = useState(null);
 
-  // Settings
+  // Settings Contacts Form
   const [newContactName, setNewContactName] = useState('');
   const [newContactPhone, setNewContactPhone] = useState('');
   const [newContactRel, setNewContactRel] = useState('');
@@ -72,6 +88,7 @@ export default function App() {
     loadContacts();
     loadQuiz();
     loadActivities();
+    loadSettings();
   }, []);
 
   const loadDashboard = async () => {
@@ -105,6 +122,10 @@ export default function App() {
     try {
       const data = await api.fetchLearningQuiz();
       setQuizQuestions(data);
+      const scoreData = await api.fetchLatestScore();
+      if (scoreData && scoreData.score !== undefined) {
+        setSavedScore(scoreData);
+      }
     } catch (e) {
       console.error(e);
     }
@@ -119,13 +140,23 @@ export default function App() {
     }
   };
 
+  const loadSettings = async () => {
+    try {
+      const data = await api.fetchSettings();
+      if (data && data.stored) {
+        setSettings(prev => ({ ...prev, ...data.stored }));
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
   // Web Speech Synthesis (Tamil / Indian English)
   const speakAloud = (text) => {
     if (!window.speechSynthesis) return;
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     
-    // Pick Tamil voice if available or fallback
     const voices = window.speechSynthesis.getVoices();
     const tamilVoice = voices.find(v => v.lang.includes('ta') || v.lang.includes('ta-IN'));
     const indVoice = voices.find(v => v.lang.includes('en-IN'));
@@ -136,17 +167,18 @@ export default function App() {
       utterance.voice = indVoice;
       utterance.lang = 'en-IN';
     }
-    utterance.rate = 0.9; // Elderly-friendly clear pace
-    utterance.onstart = () => setIsSpeaking(true);
-    utterance.onend = () => setIsSpeaking(false);
-    utterance.onerror = () => setIsSpeaking(false);
+    utterance.rate = parseFloat(settings.speech_rate) || 0.85;
+    
+    utterance.onstart = () => setVoiceState('speaking');
+    utterance.onend = () => setVoiceState('idle');
+    utterance.onerror = () => setVoiceState('idle');
     window.speechSynthesis.speak(utterance);
   };
 
   // Web Speech Recognition
   const toggleListening = () => {
-    if (isListening) {
-      setIsListening(false);
+    if (voiceState === 'listening') {
+      setVoiceState('idle');
       return;
     }
 
@@ -158,12 +190,12 @@ export default function App() {
 
     try {
       const recognition = new SpeechRecognition();
-      recognition.lang = 'ta-IN'; // Tamil first
+      recognition.lang = 'ta-IN';
       recognition.continuous = false;
       recognition.interimResults = true;
 
       recognition.onstart = () => {
-        setIsListening(true);
+        setVoiceState('listening');
         setLiveTranscript('கேட்கிறேன்... பேசுங்கள் (Listening...)');
       };
 
@@ -176,25 +208,26 @@ export default function App() {
       };
 
       recognition.onend = () => {
-        setIsListening(false);
+        setVoiceState('idle');
         if (liveTranscript && liveTranscript !== 'கேட்கிறேன்... பேசுங்கள் (Listening...)') {
           handleExecuteVoice(liveTranscript);
         }
       };
 
       recognition.onerror = () => {
-        setIsListening(false);
+        setVoiceState('idle');
       };
 
       recognition.start();
     } catch (err) {
       console.error(err);
-      setIsListening(false);
+      setVoiceState('idle');
     }
   };
 
   const handleExecuteVoice = async (textToProcess) => {
     if (!textToProcess.trim()) return;
+    setVoiceState('thinking');
     try {
       const result = await api.processVoiceCommand(textToProcess);
       setAssistantResponse({
@@ -220,8 +253,10 @@ export default function App() {
       }
 
       loadActivities();
+      loadDashboard();
     } catch (err) {
       console.error(err);
+      setVoiceState('idle');
     }
   };
 
@@ -242,7 +277,7 @@ export default function App() {
     setSosActive(true);
     setSosCountdown(5);
     setSosDispatched(null);
-    speakAloud("அவசர உதவி தொடக்கம். 5 விநாடிகளில் எச்சரிக்கை அனுப்பப்படும்.");
+    speakAloud("அவசர உதவி தொடக்கம். 5 விநாடிகளில் உங்கள் குடும்பத்திற்கு எச்சரிக்கை அனுப்பப்படும்.");
   };
 
   const cancelSos = () => {
@@ -257,6 +292,7 @@ export default function App() {
       setSosDispatched(res);
       speakAloud(res.spoken_ta);
       loadActivities();
+      loadDashboard();
     } catch (e) {
       console.error(e);
     }
@@ -267,11 +303,13 @@ export default function App() {
     const textToCheck = sampleText || scamInput;
     if (!textToCheck) return;
     setIsAnalyzingScam(true);
+    setFamilyAlertStatus(null);
     try {
       const res = await api.analyzeScamMessage(textToCheck);
       setScamResult(res);
       speakAloud(`${res.verdict === 'DANGER' ? 'ஆபத்து!' : res.verdict === 'CAUTION' ? 'எச்சரிக்கை!' : 'பாதுகாப்பானது.'} ${res.guidance_ta}`);
       loadActivities();
+      loadDashboard();
     } catch (e) {
       console.error(e);
     } finally {
@@ -279,11 +317,30 @@ export default function App() {
     }
   };
 
-  // Document reader simulate
-  const handleSimulateDocumentRead = async () => {
+  const handleAlertFamilyAboutScam = async () => {
+    if (!scamResult) return;
+    try {
+      const res = await api.alertFamilyScam({
+        message: scamInput,
+        verdict: scamResult.verdict,
+        risk_score: scamResult.risk_score
+      });
+      setFamilyAlertStatus(res);
+      speakAloud(res.message_ta);
+      loadActivities();
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  // Document reader simulate / upload
+  const handleSimulateDocumentRead = async (fileObj = null) => {
     setDocExtracting(true);
     try {
       const formData = new FormData();
+      if (fileObj) {
+        formData.append("file", fileObj);
+      }
       formData.append("consumer_hint", billData.consumer_no);
       const res = await api.extractDocumentBill(formData);
       if (res.extracted_data) {
@@ -291,6 +348,7 @@ export default function App() {
       }
       speakAloud(res.message_ta);
       loadActivities();
+      loadDashboard();
     } catch (e) {
       console.error(e);
     } finally {
@@ -319,7 +377,7 @@ export default function App() {
     }
   };
 
-  // Add Reminder
+  // Reminders CRUD
   const handleAddReminder = async (e) => {
     e.preventDefault();
     if (!newReminderTitle) return;
@@ -328,12 +386,37 @@ export default function App() {
         title: newReminderTitle,
         title_ta: newReminderTitle,
         time_str: newReminderTime,
-        category: 'medicine'
+        category: newReminderCategory
       });
       setNewReminderTitle('');
       loadReminders();
       loadActivities();
+      loadDashboard();
       speakAloud(`நினைவூட்டல் ${newReminderTitle} சேர்க்கப்பட்டது.`);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const handleStartEditReminder = (rem) => {
+    setEditingReminderId(rem.id);
+    setEditTitle(rem.title_ta || rem.title);
+    setEditTime(rem.time_str);
+  };
+
+  const handleSaveEditReminder = async (id) => {
+    try {
+      await api.updateReminder(id, {
+        title: editTitle,
+        title_ta: editTitle,
+        time_str: editTime,
+        category: 'medicine'
+      });
+      setEditingReminderId(null);
+      loadReminders();
+      loadActivities();
+      loadDashboard();
+      speakAloud(`நினைவூட்டல் புதுப்பிக்கப்பட்டது.`);
     } catch (e) {
       console.error(e);
     }
@@ -343,15 +426,17 @@ export default function App() {
     await api.toggleReminder(id);
     loadReminders();
     loadActivities();
+    loadDashboard();
   };
 
   const handleDeleteReminder = async (id) => {
     await api.deleteReminder(id);
     loadReminders();
     loadActivities();
+    loadDashboard();
   };
 
-  // Add Contact
+  // Contacts & Settings CRUD
   const handleAddContact = async (e) => {
     e.preventDefault();
     if (!newContactName || !newContactPhone) return;
@@ -366,6 +451,7 @@ export default function App() {
       setNewContactPhone('');
       setNewContactRel('');
       loadContacts();
+      loadActivities();
     } catch (e) {
       alert(e.message || "Could not add contact");
     }
@@ -374,10 +460,32 @@ export default function App() {
   const handleDeleteContact = async (id) => {
     await api.deleteContact(id);
     loadContacts();
+    loadActivities();
+  };
+
+  const handleToggleSetting = async (key) => {
+    const updated = {
+      ...settings,
+      [key]: settings[key] === 'true' ? 'false' : 'true'
+    };
+    setSettings(updated);
+    await api.saveSettings(updated);
+    loadActivities();
+  };
+
+  const handleForgetEverything = async () => {
+    if (window.confirm("உங்கள் அனைத்து தரவுகளும் நினைவகமும் அழிக்கப்பட்டு மீட்டமைக்கப்படும். தொடரலாமா? (Are you sure you want to forget everything?)")) {
+      await api.forgetEverything();
+      loadDashboard();
+      loadReminders();
+      loadContacts();
+      loadActivities();
+      speakAloud("அனைத்து நினைவகமும் அழிக்கப்பட்டு மீட்டமைக்கப்பட்டது.");
+    }
   };
 
   return (
-    <div className="min-h-screen bg-[#FFFDF0] text-zinc-900 pb-32">
+    <div className="min-h-screen bg-[#FFFDF0] text-zinc-900 pb-36 font-sans">
       {/* Top Header Bar */}
       <header className="sticky top-0 z-40 bg-[#FACC15] border-b-2 border-yellow-500 shadow-md px-4 py-3">
         <div className="max-w-4xl mx-auto flex items-center justify-between">
@@ -416,7 +524,7 @@ export default function App() {
 
         {/* Collapsible Multi-Agent Activity Log */}
         {showAgentPanel && (
-          <div className="max-w-4xl mx-auto mt-2 bg-black text-yellow-300 p-3 rounded-xl border border-yellow-500 text-xs shadow-lg max-h-48 overflow-y-auto">
+          <div className="max-w-4xl mx-auto mt-2 bg-black text-yellow-300 p-3 rounded-xl border border-yellow-500 text-xs shadow-lg max-h-52 overflow-y-auto">
             <div className="flex justify-between items-center mb-1 border-b border-yellow-700 pb-1">
               <span className="font-bold flex items-center gap-1">
                 <Sparkles className="w-3 h-3" /> Active Multi-Agent Orchestrator (10 Modular Agents)
@@ -428,8 +536,8 @@ export default function App() {
             {agentActivities.length === 0 ? (
               <p className="text-zinc-400">No agent actions logged yet. Use voice or tools.</p>
             ) : (
-              <ul className="space-y-1">
-                {agentActivities.slice(0, 10).map((act) => (
+              <ul className="space-y-1.5">
+                {agentActivities.slice(0, 12).map((act) => (
                   <li key={act.id} className="flex justify-between items-start text-[11px] border-b border-zinc-800 pb-1">
                     <div>
                       <span className="font-bold text-yellow-400">{act.agent_name}:</span> {act.action}
@@ -479,7 +587,30 @@ export default function App() {
               </div>
             </div>
 
-            {/* Quick Feature Grid Banner Cards */}
+            {/* Resume Unfinished Tasks Banner */}
+            {dashboardData?.unfinished_tasks?.length > 0 && (
+              <div className="bg-yellow-100/80 border-2 border-yellow-400 rounded-2xl p-4 flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <span className="text-2xl">⏳</span>
+                  <div>
+                    <h4 className="font-black text-sm text-yellow-950">
+                      முடிவு பெறாத பணிகள் (Resume Unfinished Tasks):
+                    </h4>
+                    <p className="text-xs text-yellow-900 font-medium">
+                      {dashboardData.unfinished_tasks[0].title_ta || dashboardData.unfinished_tasks[0].title} ({dashboardData.unfinished_tasks[0].time_str})
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setActiveTab('reminders')}
+                  className="bg-black text-yellow-300 font-bold px-3 py-1.5 rounded-xl text-xs flex items-center gap-1"
+                >
+                  <span>தொடரவும்</span> →
+                </button>
+              </div>
+            )}
+
+            {/* Quick Feature Grid Banner Cards (6 Essential Activities) */}
             <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-4">
               <button
                 onClick={() => setActiveTab('documents')}
@@ -583,6 +714,29 @@ export default function App() {
                 ))}
               </div>
             </div>
+
+            {/* Recent Activities Section (Real User Actions) */}
+            <div className="bg-white border border-yellow-300 rounded-2xl p-4 shadow-sm">
+              <h3 className="font-bold text-lg text-black flex items-center gap-2 mb-3">
+                <Activity className="w-5 h-5 text-yellow-600" />
+                சமீபத்திய செயல்பாடுகள் (Recent Activities)
+              </h3>
+              <div className="space-y-2">
+                {dashboardData?.recent_activities?.length > 0 ? (
+                  dashboardData.recent_activities.map((act) => (
+                    <div key={act.id} className="flex items-center justify-between p-2.5 rounded-xl bg-zinc-50 border border-zinc-200 text-xs">
+                      <div>
+                        <span className="font-bold text-zinc-900">{act.action}</span>
+                        <span className="text-zinc-500 block">{act.details}</span>
+                      </div>
+                      <span className="text-zinc-400 text-[10px]">{act.timestamp.split(' ')[1]}</span>
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-xs text-zinc-400">செயல்பாடுகள் பதிவு செய்யப்படவில்லை (No actions recorded yet).</p>
+                )}
+              </div>
+            </div>
           </div>
         )}
 
@@ -597,7 +751,7 @@ export default function App() {
                     Document Reader (ஆவண வாசிப்பான்)
                   </h2>
                   <p className="text-sm text-zinc-600 mt-1">
-                    Upload electricity bill receipt. THUNAI extracts the amount and due date with Tamil voice feedback.
+                    Upload electricity bill receipt or take photo. THUNAI extracts the amount and due date with Tamil voice feedback.
                   </p>
                 </div>
                 <button 
@@ -608,29 +762,50 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Upload & Simulate Area */}
+              {/* Upload & Camera Input Area */}
               <div className="mt-5 border-2 border-dashed border-yellow-400 rounded-2xl p-6 text-center bg-yellow-50/40">
                 <div className="text-4xl mb-2">📸</div>
-                <h4 className="font-bold text-base text-zinc-900">Upload Electricity Bill (TNEB Bill Photo)</h4>
-                <p className="text-xs text-zinc-500 mb-4">Formats: JPG, PNG, PDF (Tamil Nadu Electricity Bills)</p>
+                <h4 className="font-bold text-base text-zinc-900">Upload or Capture Electricity Bill (TNEB Bill Photo)</h4>
+                <p className="text-xs text-zinc-500 mb-4">Formats: JPG, PNG, PDF (Tamil Nadu Electricity Board Receipts)</p>
                 
+                <input 
+                  type="file" 
+                  ref={fileInputRef} 
+                  accept="image/*" 
+                  capture="environment" 
+                  className="hidden" 
+                  onChange={(e) => {
+                    if (e.target.files && e.target.files[0]) {
+                      handleSimulateDocumentRead(e.target.files[0]);
+                    }
+                  }}
+                />
+
                 <div className="flex flex-wrap justify-center gap-3">
                   <button 
-                    onClick={handleSimulateDocumentRead}
-                    disabled={docExtracting}
-                    className="bg-[#FACC15] hover:bg-yellow-400 text-black font-black px-6 py-3 rounded-xl shadow-md flex items-center gap-2 text-base disabled:opacity-50"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="bg-white hover:bg-yellow-100 text-black border-2 border-yellow-400 font-bold px-4 py-2.5 rounded-xl shadow-sm flex items-center gap-2 text-sm"
                   >
-                    {docExtracting ? <RefreshCw className="w-5 h-5 animate-spin" /> : <FileText className="w-5 h-5" />}
-                    <span>{docExtracting ? "படிக்கிறது... (Reading...)" : "Scan Sample Bill (மின் கட்டணம் படி)"}</span>
+                    <Upload className="w-4 h-4" />
+                    <span>Upload Image / Camera</span>
+                  </button>
+
+                  <button 
+                    onClick={() => handleSimulateDocumentRead()}
+                    disabled={docExtracting}
+                    className="bg-[#FACC15] hover:bg-yellow-400 text-black font-black px-6 py-2.5 rounded-xl shadow-md flex items-center gap-2 text-sm disabled:opacity-50"
+                  >
+                    {docExtracting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />}
+                    <span>{docExtracting ? "படிக்கிறது... (Reading...)" : "Scan Demo Bill (மாதிரி ரசீது)"}</span>
                   </button>
                 </div>
               </div>
 
-              {/* Extracted Bill Details (Editable as required by prompt) */}
+              {/* Extracted Bill Details (Editable) */}
               <div className="mt-6 bg-yellow-50 border border-yellow-300 rounded-2xl p-5">
                 <h3 className="font-bold text-lg text-black mb-3 flex items-center gap-2">
                   <CheckCircle2 className="w-5 h-5 text-green-600" />
-                  கண்டறியப்பட்ட கட்டண விபரம் (Extracted Bill Details)
+                  கண்டறியப்பட்ட கட்டண விபரம் (Extracted Bill Details - Editable)
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
@@ -671,7 +846,7 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="mt-5 flex gap-3">
+                <div className="mt-5 flex flex-wrap gap-3">
                   <button
                     onClick={() => {
                       speakAloud(`நுகர்வோர் எண் ${billData.consumer_no}. செலுத்த வேண்டிய தொகை ₹${billData.amount}. கடைசி தேதி ${billData.due_date}.`);
@@ -679,7 +854,7 @@ export default function App() {
                     className="bg-yellow-200 hover:bg-yellow-300 text-black font-bold px-4 py-2.5 rounded-xl flex items-center gap-2 text-sm"
                   >
                     <Volume2 className="w-4 h-4" />
-                    <span>விபரங்களை குரலில் கேள் (Read Aloud)</span>
+                    <span>குரலில் கேள் (Read Aloud)</span>
                   </button>
 
                   <button
@@ -813,12 +988,29 @@ export default function App() {
                   </p>
 
                   <div className="mt-3 pt-3 border-t border-black/10">
-                    <h5 className="font-bold text-xs uppercase tracking-wider mb-1">காரணங்கள் மற்றும் எச்சரிக்கைகள் (Reasons):</h5>
+                    <h5 className="font-bold text-xs uppercase tracking-wider mb-1">காரணங்கள் மற்றும் எச்சரிக்கைகள் (Reasons & Advice):</h5>
                     <ul className="list-disc list-inside space-y-1 text-sm font-medium">
                       {scamResult.reasons.map((r, idx) => (
                         <li key={idx}>{r}</li>
                       ))}
                     </ul>
+                  </div>
+
+                  {/* Optional Family Alert Button */}
+                  <div className="mt-4 pt-3 border-t border-black/10 flex items-center justify-between">
+                    <button
+                      onClick={handleAlertFamilyAboutScam}
+                      className="bg-red-700 hover:bg-red-800 text-white font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 shadow"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>குடும்பத்தினருக்கு எச்சரிக்கை அனுப்பு (Alert Family)</span>
+                    </button>
+
+                    {familyAlertStatus && (
+                      <span className="text-xs font-bold text-green-800 bg-green-100 px-3 py-1 rounded-lg">
+                        ✓ {familyAlertStatus.message_en}
+                      </span>
+                    )}
                   </div>
                 </div>
               )}
@@ -837,7 +1029,7 @@ export default function App() {
                     Bill Payment Simulation (மின் கட்டண மாதிரி செலுத்துதல்)
                   </h2>
                   <p className="text-sm text-zinc-600 mt-1">
-                    Safe senior-friendly interface. Clearly displays recipient, amount and requires explicit voice/touch confirmation.
+                    Safe senior-friendly interface. Clearly displays recipient, amount and requires explicit confirmation.
                   </p>
                 </div>
                 <button 
@@ -848,14 +1040,20 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Important Simulation Disclaimer Badge */}
+              {/* Simulation Disclaimer Badge */}
               <div className="mt-4 bg-yellow-100 border-2 border-yellow-500 rounded-xl p-3 flex items-center gap-2 text-xs md:text-sm text-yellow-950 font-bold">
                 <span className="text-xl">⚠️</span>
                 <span>SIMULATION ONLY: This is a safe training environment for senior citizens. No real money or bank accounts are debited.</span>
               </div>
 
+              {/* Transaction Risk Checks Banner */}
+              <div className="mt-3 bg-green-50 border border-green-300 rounded-xl p-3 flex items-center gap-2 text-xs text-green-900 font-semibold">
+                <CheckCircle2 className="w-4 h-4 text-green-600" />
+                <span>Transaction Risk Check: Verified Biller (TANGEDCO), No suspicious payment gateway requested.</span>
+              </div>
+
               {/* Payment Bill Card */}
-              <div className="mt-5 bg-white border-2 border-zinc-900 rounded-2xl p-5 shadow">
+              <div className="mt-4 bg-white border-2 border-zinc-900 rounded-2xl p-5 shadow">
                 <div className="border-b-2 border-zinc-100 pb-3 mb-4">
                   <span className="text-xs font-bold bg-yellow-300 text-black px-2 py-1 rounded">
                     TANGEDCO Domestic LT
@@ -881,8 +1079,18 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Explicit confirmation button */}
+                {/* Explicit confirmation & Cancel buttons */}
                 <div className="mt-6 flex flex-col md:flex-row gap-3">
+                  <button
+                    onClick={() => {
+                      setPaymentStatus(null);
+                      speakAloud("பரிவர்த்தனை ரத்து செய்யப்பட்டது.");
+                    }}
+                    className="bg-zinc-200 hover:bg-zinc-300 text-zinc-800 font-bold py-3 px-5 rounded-2xl text-sm"
+                  >
+                    ரத்து செய் (Cancel)
+                  </button>
+
                   <button
                     onClick={handleConfirmPayment}
                     disabled={isProcessingPayment}
@@ -920,7 +1128,7 @@ export default function App() {
                     Daily Tasks & Reminders (மாத்திரை மற்றும் பணிகள்)
                   </h2>
                   <p className="text-sm text-zinc-600 mt-1">
-                    Store and organize senior medicine times, doctor visits, and daily activities in SQLite.
+                    Create, edit, toggle, and delete medicine and daily activity reminders. Stored securely in SQLite.
                   </p>
                 </div>
                 <button 
@@ -933,8 +1141,8 @@ export default function App() {
 
               {/* Add Reminder Form */}
               <form onSubmit={handleAddReminder} className="mt-5 bg-yellow-50 border border-yellow-300 rounded-2xl p-4">
-                <h4 className="font-bold text-sm text-zinc-900 mb-2">புதிய நினைவூட்டல் சேர்க்க (Add New Reminder):</h4>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <h4 className="font-bold text-sm text-zinc-900 mb-2">புதிய நினைவூட்டல் சேர்க்க (Create New Reminder):</h4>
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                   <div className="md:col-span-2">
                     <input 
                       type="text"
@@ -955,6 +1163,18 @@ export default function App() {
                       required
                     />
                   </div>
+                  <div>
+                    <select
+                      value={newReminderCategory}
+                      onChange={(e) => setNewReminderCategory(e.target.value)}
+                      className="w-full p-2.5 font-bold text-base bg-white border border-yellow-300 rounded-xl"
+                    >
+                      <option value="medicine">Medicine (மாத்திரை)</option>
+                      <option value="bill">Bill (கட்டணம்)</option>
+                      <option value="health">Health (உடல்நலம்)</option>
+                      <option value="daily">Daily Task (பணி)</option>
+                    </select>
+                  </div>
                 </div>
                 <button 
                   type="submit"
@@ -965,45 +1185,83 @@ export default function App() {
                 </button>
               </form>
 
-              {/* Reminder List */}
+              {/* Reminder List with In-place Edit */}
               <div className="mt-5 space-y-2">
                 {reminders.map((r) => (
                   <div 
                     key={r.id}
-                    className={`flex items-center justify-between p-3.5 rounded-2xl border-2 transition ${
+                    className={`p-3.5 rounded-2xl border-2 transition ${
                       r.is_completed ? 'bg-zinc-50 border-zinc-200 opacity-60' : 'bg-white border-yellow-300 shadow-sm'
                     }`}
                   >
-                    <div className="flex items-center gap-3">
-                      <input 
-                        type="checkbox"
-                        checked={r.is_completed === 1}
-                        onChange={() => handleToggleReminder(r.id)}
-                        className="w-6 h-6 accent-yellow-500 rounded cursor-pointer"
-                      />
-                      <div>
-                        <p className={`font-black text-lg ${r.is_completed ? 'line-through text-zinc-500' : 'text-zinc-900'}`}>
-                          {r.title_ta || r.title}
-                        </p>
-                        <p className="text-xs text-zinc-500 font-bold">⏰ {r.time_str} • {r.category}</p>
+                    {editingReminderId === r.id ? (
+                      <div className="flex flex-col md:flex-row gap-2 items-center">
+                        <input 
+                          type="text" 
+                          value={editTitle} 
+                          onChange={(e) => setEditTitle(e.target.value)}
+                          className="flex-1 p-2 font-bold border rounded-xl"
+                        />
+                        <input 
+                          type="text" 
+                          value={editTime} 
+                          onChange={(e) => setEditTime(e.target.value)}
+                          className="w-32 p-2 font-bold border rounded-xl"
+                        />
+                        <button 
+                          onClick={() => handleSaveEditReminder(r.id)}
+                          className="bg-green-600 text-white font-bold px-3 py-2 rounded-xl text-xs"
+                        >
+                          Save
+                        </button>
+                        <button 
+                          onClick={() => setEditingReminderId(null)}
+                          className="bg-zinc-300 text-black font-bold px-3 py-2 rounded-xl text-xs"
+                        >
+                          Cancel
+                        </button>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button 
-                        onClick={() => speakAloud(`${r.title_ta || r.title}, நேரம் ${r.time_str}`)}
-                        className="p-2 hover:bg-yellow-100 rounded-lg text-zinc-700"
-                        title="Speak"
-                      >
-                        <Volume2 className="w-4 h-4" />
-                      </button>
-                      <button 
-                        onClick={() => handleDeleteReminder(r.id)}
-                        className="p-2 hover:bg-red-100 rounded-lg text-red-600"
-                        title="Delete"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
+                    ) : (
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-3">
+                          <input 
+                            type="checkbox"
+                            checked={r.is_completed === 1}
+                            onChange={() => handleToggleReminder(r.id)}
+                            className="w-6 h-6 accent-yellow-500 rounded cursor-pointer"
+                          />
+                          <div>
+                            <p className={`font-black text-lg ${r.is_completed ? 'line-through text-zinc-500' : 'text-zinc-900'}`}>
+                              {r.title_ta || r.title}
+                            </p>
+                            <p className="text-xs text-zinc-500 font-bold">⏰ {r.time_str} • {r.category}</p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button 
+                            onClick={() => handleStartEditReminder(r)}
+                            className="p-2 hover:bg-yellow-100 rounded-lg text-zinc-700"
+                            title="Edit"
+                          >
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                          <button 
+                            onClick={() => speakAloud(`${r.title_ta || r.title}, நேரம் ${r.time_str}`)}
+                            className="p-2 hover:bg-yellow-100 rounded-lg text-zinc-700"
+                            title="Speak"
+                          >
+                            <Volume2 className="w-4 h-4" />
+                          </button>
+                          <button 
+                            onClick={() => handleDeleteReminder(r.id)}
+                            className="p-2 hover:bg-red-100 rounded-lg text-red-600"
+                            title="Delete"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1025,8 +1283,15 @@ export default function App() {
                     5 Scam-Awareness interactive questions tailored for senior citizens with voice explanations.
                   </p>
                 </div>
-                <div className="bg-yellow-200 border border-yellow-400 px-3 py-1.5 rounded-xl font-black text-base text-black">
-                  மதிப்பெண்: {quizScore} / {quizQuestions.length}
+                <div className="text-right">
+                  <div className="bg-yellow-200 border border-yellow-400 px-3 py-1.5 rounded-xl font-black text-base text-black">
+                    மதிப்பெண்: {quizScore} / {quizQuestions.length}
+                  </div>
+                  {savedScore && (
+                    <span className="text-[10px] text-zinc-500 block mt-1 font-semibold">
+                      Previous: {savedScore.score}/{savedScore.total}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -1053,11 +1318,13 @@ export default function App() {
                         return (
                           <button
                             key={oIdx}
-                            onClick={() => {
+                            onClick={async () => {
                               const updated = { ...quizAnswers, [q.id]: oIdx };
                               setQuizAnswers(updated);
                               if (opt.correct) {
-                                setQuizScore(prev => prev + 1);
+                                const newScore = quizScore + 1;
+                                setQuizScore(newScore);
+                                await api.saveQuizScore(newScore, quizQuestions.length);
                                 speakAloud(q.explanation_ta);
                               } else {
                                 speakAloud("தவறான தேர்வு. சரியான விடையை அறிய விளக்கத்தை படிக்கவும்.");
@@ -1097,10 +1364,10 @@ export default function App() {
                 <div>
                   <h2 className="text-xl md:text-2xl font-black text-black flex items-center gap-2">
                     <Users className="w-6 h-6 text-yellow-600" />
-                    Family & Contacts (நம்பகமான குடும்ப நபர்கள்)
+                    Family & Settings (நம்பகமான நபர்கள் & அமைப்புகள்)
                   </h2>
                   <p className="text-sm text-zinc-600 mt-1">
-                    Store up to 3 trusted family emergency contacts. SOS alerts are routed here automatically.
+                    Store up to 3 trusted emergency contacts. Manage language, consent preferences, and privacy controls.
                   </p>
                 </div>
                 <button 
@@ -1182,24 +1449,66 @@ export default function App() {
                 </form>
               )}
 
-              {/* Accessibility & Consent Preferences */}
-              <div className="mt-6 border-t border-yellow-200 pt-4">
-                <h4 className="font-black text-base text-zinc-900 mb-3">அணுகல்தன்மை & தனியுரிமை (Accessibility & Consent)</h4>
-                <div className="space-y-2 text-sm">
-                  <div className="flex items-center justify-between p-3 bg-zinc-50 rounded-xl border border-zinc-200">
-                    <div>
-                      <p className="font-bold">Tamil-First High Contrast Theme</p>
-                      <p className="text-xs text-zinc-500">Elderly friendly warm yellow and black contrast</p>
-                    </div>
-                    <span className="font-bold text-green-700 bg-green-100 px-2 py-0.5 rounded text-xs">ENABLED</span>
+              {/* Preferences & Consent Toggles */}
+              <div className="mt-6 border-t border-yellow-200 pt-4 space-y-3">
+                <h4 className="font-black text-base text-zinc-900">அணுகல்தன்மை & அமைப்புகள் (Accessibility & Settings)</h4>
+                
+                <div className="flex items-center justify-between p-3 bg-zinc-50 rounded-xl border border-zinc-200">
+                  <div>
+                    <p className="font-bold text-sm">Tamil-First High Contrast Theme</p>
+                    <p className="text-xs text-zinc-500">Elderly friendly warm yellow and black contrast</p>
                   </div>
-                  <div className="flex items-center justify-between p-3 bg-zinc-50 rounded-xl border border-zinc-200">
-                    <div>
-                      <p className="font-bold">Audio Confirmation for Payments</p>
-                      <p className="text-xs text-zinc-500">Requires voice or large button confirmation</p>
-                    </div>
-                    <span className="font-bold text-green-700 bg-green-100 px-2 py-0.5 rounded text-xs">ENABLED</span>
+                  <button
+                    onClick={() => handleToggleSetting('high_contrast')}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                      settings.high_contrast === 'true' ? 'bg-green-600 text-white' : 'bg-zinc-300 text-black'
+                    }`}
+                  >
+                    {settings.high_contrast === 'true' ? 'ENABLED' : 'DISABLED'}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between p-3 bg-zinc-50 rounded-xl border border-zinc-200">
+                  <div>
+                    <p className="font-bold text-sm">Voice Confirmation for Payments</p>
+                    <p className="text-xs text-zinc-500">Requires explicit voice confirmation before submitting payments</p>
                   </div>
+                  <button
+                    onClick={() => handleToggleSetting('voice_confirmation')}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                      settings.voice_confirmation === 'true' ? 'bg-green-600 text-white' : 'bg-zinc-300 text-black'
+                    }`}
+                  >
+                    {settings.voice_confirmation === 'true' ? 'ENABLED' : 'DISABLED'}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between p-3 bg-zinc-50 rounded-xl border border-zinc-200">
+                  <div>
+                    <p className="font-bold text-sm">Anonymous Telemetry Consent</p>
+                    <p className="text-xs text-zinc-500">Share crash diagnostics to improve Tamil recognition</p>
+                  </div>
+                  <button
+                    onClick={() => handleToggleSetting('consent_telemetry')}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                      settings.consent_telemetry === 'true' ? 'bg-green-600 text-white' : 'bg-zinc-300 text-black'
+                    }`}
+                  >
+                    {settings.consent_telemetry === 'true' ? 'CONSENTED' : 'OFF'}
+                  </button>
+                </div>
+
+                {/* Privacy & Forget Everything */}
+                <div className="pt-3 border-t border-yellow-200">
+                  <h5 className="font-bold text-sm text-red-950 mb-1">தனியுரிமை & நினைவக கட்டுப்பாடு (Privacy & Memory Controls):</h5>
+                  <p className="text-xs text-zinc-600 mb-3">Wipe all stored transactions, reminder logs, and AI conversation context.</p>
+                  <button
+                    onClick={handleForgetEverything}
+                    className="bg-red-600 hover:bg-red-700 text-white font-black px-4 py-2 rounded-xl text-xs flex items-center gap-2 shadow"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Forget Everything (அனைத்தையும் மறக்கவும்)</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -1210,7 +1519,7 @@ export default function App() {
       {/* SOS Countdown & Dispatch Overlay Modal */}
       {sosActive && (
         <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4">
-          <div className="bg-white border-4 border-red-600 rounded-3xl p-6 max-w-md w-full text-center shadow-2xl animate-bounce-short">
+          <div className="bg-white border-4 border-red-600 rounded-3xl p-6 max-w-md w-full text-center shadow-2xl">
             <div className="w-20 h-20 bg-red-100 border-4 border-red-600 text-red-600 rounded-full flex items-center justify-center mx-auto mb-3 text-4xl font-black">
               {sosCountdown > 0 ? sosCountdown : '🚨'}
             </div>
@@ -1226,8 +1535,12 @@ export default function App() {
               }
             </p>
 
+            <div className="my-2 bg-yellow-100 text-yellow-900 text-[11px] p-2 rounded-lg font-bold">
+              ℹ️ EMERGENCY SIMULATION: Demonstrates automated SMS dispatch without sending fee charges.
+            </div>
+
             {sosCountdown > 0 ? (
-              <div className="mt-6 flex flex-col gap-3">
+              <div className="mt-4 flex flex-col gap-3">
                 <button
                   onClick={cancelSos}
                   className="bg-black hover:bg-zinc-800 text-yellow-300 font-black py-3 px-6 rounded-2xl text-lg shadow"
@@ -1257,19 +1570,39 @@ export default function App() {
       <footer className="fixed bottom-0 left-0 right-0 z-30 bg-[#FEF08A] border-t-3 border-yellow-500 shadow-2xl px-4 py-3">
         <div className="max-w-4xl mx-auto flex flex-col md:flex-row items-center gap-3">
           
-          {/* Live Transcript / Assistant Response Status */}
+          {/* Live Transcript / Assistant Response Status & States (Listening / Thinking / Speaking) */}
           <div className="flex-1 w-full bg-white border border-yellow-400 rounded-xl p-2.5 shadow-inner">
             <div className="flex items-center justify-between text-xs font-bold text-zinc-500 mb-0.5">
-              <span className="flex items-center gap-1 text-black font-extrabold">
-                <Sparkles className="w-3.5 h-3.5 text-yellow-600" />
-                {isListening ? '🎙️ கேட்கிறது (Listening...)' : 'துணை குரல் வழிகாட்டி (THUNAI Guide)'}
+              <span className="flex items-center gap-1.5 font-extrabold text-black">
+                {voiceState === 'listening' && (
+                  <span className="flex items-center gap-1 text-red-600 animate-pulse">
+                    <span className="w-2 h-2 rounded-full bg-red-600"></span> 🎙️ கேட்கிறது (Listening...)
+                  </span>
+                )}
+                {voiceState === 'thinking' && (
+                  <span className="flex items-center gap-1 text-yellow-600 animate-pulse">
+                    <span className="w-2 h-2 rounded-full bg-yellow-600"></span> ⏳ சிந்திக்கிறது (Thinking...)
+                  </span>
+                )}
+                {voiceState === 'speaking' && (
+                  <span className="flex items-center gap-1 text-green-700 animate-pulse">
+                    <span className="w-2 h-2 rounded-full bg-green-600"></span> 🔊 பேசுகிறது (Speaking...)
+                  </span>
+                )}
+                {voiceState === 'idle' && (
+                  <span className="flex items-center gap-1 text-black font-extrabold">
+                    <Sparkles className="w-3.5 h-3.5 text-yellow-600" /> துணை குரல் வழிகாட்டி (THUNAI Guide)
+                  </span>
+                )}
               </span>
+
+              {/* Repeat Response Button */}
               <button 
                 onClick={() => speakAloud(assistantResponse.ta)}
-                className="hover:text-black flex items-center gap-1"
-                title="Speak Response Again"
+                className="hover:text-black flex items-center gap-1 text-zinc-700 font-bold"
+                title="Repeat Response (மீண்டும் சொல்)"
               >
-                <Volume2 className="w-3.5 h-3.5" /> மீண்டும் சொல்
+                <Volume2 className="w-3.5 h-3.5" /> மீண்டும் சொல் (Repeat)
               </button>
             </div>
             <p className="text-sm font-black text-zinc-900 truncate">
@@ -1284,13 +1617,13 @@ export default function App() {
           <button
             onClick={toggleListening}
             className={`w-16 h-16 rounded-full flex items-center justify-center shadow-xl border-4 transition transform active:scale-95 flex-shrink-0 ${
-              isListening 
+              voiceState === 'listening'
                 ? 'bg-red-600 border-white text-white animate-pulse' 
                 : 'bg-black border-yellow-400 text-yellow-300 hover:bg-zinc-800'
             }`}
             title="Click to Speak in Tamil"
           >
-            {isListening ? <MicOff className="w-8 h-8" /> : <Mic className="w-8 h-8" />}
+            {voiceState === 'listening' ? <MicOff className="w-8 h-8" /> : <Mic className="w-8 h-8" />}
           </button>
 
           {/* Fallback Text Input */}

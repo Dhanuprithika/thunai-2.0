@@ -23,6 +23,15 @@ export async function analyzeScamMessage(message) {
   return res.json();
 }
 
+export async function alertFamilyScam({ message, verdict, risk_score }) {
+  const res = await fetch(`${API_BASE}/scam/alert-family`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ message, verdict, risk_score }),
+  });
+  return res.json();
+}
+
 export async function extractDocumentBill(formData) {
   const res = await fetch(`${API_BASE}/document/extract`, {
     method: "POST",
@@ -59,6 +68,15 @@ export async function createReminder(data) {
   return res.json();
 }
 
+export async function updateReminder(id, data) {
+  const res = await fetch(`${API_BASE}/reminders/${id}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  return res.json();
+}
+
 export async function toggleReminder(id) {
   const res = await fetch(`${API_BASE}/reminders/${id}/toggle`, {
     method: "PATCH",
@@ -75,6 +93,20 @@ export async function deleteReminder(id) {
 
 export async function fetchLearningQuiz() {
   const res = await fetch(`${API_BASE}/learning/questions`);
+  return res.json();
+}
+
+export async function saveQuizScore(score, total) {
+  const res = await fetch(`${API_BASE}/learning/score`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ score, total }),
+  });
+  return res.json();
+}
+
+export async function fetchLatestScore() {
+  const res = await fetch(`${API_BASE}/learning/score`);
   return res.json();
 }
 
@@ -95,6 +127,27 @@ export async function createContact(contact) {
 export async function deleteContact(id) {
   const res = await fetch(`${API_BASE}/contacts/${id}`, {
     method: "DELETE",
+  });
+  return res.json();
+}
+
+export async function fetchSettings() {
+  const res = await fetch(`${API_BASE}/settings`);
+  return res.json();
+}
+
+export async function saveSettings(settings) {
+  const res = await fetch(`${API_BASE}/settings`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ settings }),
+  });
+  return res.json();
+}
+
+export async function forgetEverything() {
+  const res = await fetch(`${API_BASE}/privacy/forget-everything`, {
+    method: "POST",
   });
   return res.json();
 }

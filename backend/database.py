@@ -4,7 +4,6 @@ Stores reminders, transactions, scam logs, and contacts with seed demo data.
 """
 import sqlite3
 import os
-from datetime import datetime, timedelta
 
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "thunai.db")
 
@@ -24,7 +23,7 @@ def init_db():
         title TEXT NOT NULL,
         title_ta TEXT,
         time_str TEXT NOT NULL,
-        category TEXT DEFAULT 'general',
+        category TEXT DEFAULT 'medicine',
         is_completed INTEGER DEFAULT 0,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )
@@ -74,6 +73,16 @@ def init_db():
     )
     """)
 
+    # Quiz Score table
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS quiz_scores (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        score INTEGER NOT NULL,
+        total INTEGER NOT NULL,
+        completed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    """)
+
     # Seed Initial Data if empty
     cursor.execute("SELECT COUNT(*) FROM contacts")
     if cursor.fetchone()[0] == 0:
@@ -110,9 +119,22 @@ def init_db():
     cursor.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('speech_rate', '0.9')")
     cursor.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('high_contrast', 'true')")
     cursor.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('consent_telemetry', 'false')")
+    cursor.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('voice_confirmation', 'true')")
 
     conn.commit()
     conn.close()
+
+def reset_all_data():
+    """Forget Everything / Privacy Reset functionality."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM reminders")
+    cursor.execute("DELETE FROM transactions")
+    cursor.execute("DELETE FROM activity_logs")
+    cursor.execute("DELETE FROM quiz_scores")
+    conn.commit()
+    conn.close()
+    init_db()
 
 if __name__ == "__main__":
     init_db()
